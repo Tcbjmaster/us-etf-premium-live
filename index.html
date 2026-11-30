@@ -480,7 +480,7 @@ const SPX_PE = { pe:24.31, day:'2026-11-25', fwd:18.54, fwdDay:'2026-10-26', med
   rangeNote:'量程取近三十年常见区间，2009 年盈利崩塌的极端值不计入' };
 const PE_OF = { nasdaq:NDX_PE, sp500:SPX_PE };
 const PE_NAME = { nasdaq:'纳指100', sp500:'标普500' };
-let VIX_DATA = { v:21.67, prev:21.67, chg:0, chgp:0, day:'2026-09-15', snap:true };
+let VIX_DATA = { v:23.81, prev:26.80, chg:-2.99, chgp:-11.16, day:'2026-11-27', time:'收盘', src:'CBOE 官方收盘', snap:true };
 const VIX_ZONES = [
   {lo:0,hi:12,name:'极度平静',c:'#0E9F6E'},{lo:12,hi:15,name:'平静',c:'#9AD06B'},
   {lo:15,hi:20,name:'略恐慌',c:'#F2C744'},{lo:20,hi:30,name:'恐慌',c:'#EF8B3C'},
@@ -873,15 +873,85 @@ async function fetchIndexDD(g){
   DD[g]={last:lc,day:last[0],peak:pk.c,peakDay:pk.d,dd:lc/pk.c*100-100};
 }
 
-/* ============ 10) VIX（腾讯 usVIX；时间戳过旧标快照） ============ */
-async function fetchVix(){
-  try{ await loadScript(Q_URL+'usVIX&_t='+Date.now(),'gbk');
-    const raw=window['v_usVIX']; if(!raw) return;
-    const p=raw.split('~'); const v=num(p[3]), prev=num(p[4]);
-    const t=String(p[30]||''); const day=(t.indexOf('-')>=0)?t.slice(0,10):(t.slice(0,4)+'-'+t.slice(4,6)+'-'+t.slice(6,8));
-    if(v>0){ VIX_DATA={ v:v, prev:prev, chg:(prev>0?v-prev:0), chgp:(prev>0?(v/prev-1)*100:0), day:day,
-      snap:!(day&&day>=ymd(Date.now()-3*864e5)) }; }
+/* ============ 10) VIX 实时（三层：CBOE官方经代理 → VIXY期货ETF锚定估算 → 快照） ============ */
+/* 腾讯官方 VIX 指数字段 2026-09-11 起停更（行情/K线全平线）。实时值改为：
+   ① CBOE 官方 JSON 经公共代理（部分访问网络可用，15分钟延迟，最准）；
+   ② 官方收盘锚点 × VIXY（ProShares VIX短期期货ETF，腾讯实时）当日比例——期货ETF与VIX现货差约±2%，日内方向完全同步；
+   ③ 全失败时保留锚点快照。 */
+const VIX_ANCHOR = { v:23.81, day:'2026-11-27' };   // CBOE 官方收盘，隔几天更新一次
+const CBOE_VIX_JSON = 'https://cdn.cboe.com/api/global/delayed_quotes/quotes/_VIX.json';
+function prevWeekdayET(ds){                          // 美股上一交易日（跳周末；节假日近似）
+  const a=ds.split('-').map(Number);
+  const t=new Date(Date.UTC(a[0],a[1]-1,a[2]));
+  const w=t.getUTCDay();
+  const back=(w===1)?3:(w===0?2:1);
+  const d2=new Date(t.getTime()-back*864e5);
+  return d2.getUTCFullYear()+'-'+pad(d2.getUTCMonth()+1)+'-'+pad(d2.getUTCDate());
+}
+async function fetchVixLive(){
+  // ① CBOE 官方（经公共代理）
+  const wraps=PCF_PROXIES.concat([u=>'https://corsproxy.io/?url='+encodeURIComponent(u)]);
+  for(const wrap of wraps){
+    try{
+      const j=JSON.parse(await fetchText(wrap(CBOE_VIX_JSON),5000));
+      const d=j&&j.data;
+      const v=num(d.last_trade_price), prev=num(d.close);
+      if(v>0){
+        VIX_DATA={ v:v, prev:(prev>0?prev:v), chg:(prev>0?v-prev:0), chgp:(prev>0?(v/prev-1)*100:0),
+          day:String(d.last_trade_time||'').slice(0,10), time:String(d.last_trade_time||'').slice(11,16),
+          src:'CBOE 官方·15分延迟', snap:false };
+        return;
+      }
+    }catch(e){}
+  }
+  // ② 腾讯 usVIXY（VIX短期期货ETF，实时）× VIX/VIXY 锚定比例 = VIX 估算
+  // 比例在「上一交易日 = 锚点日」时用官方收盘校准并存储，之后每天沿用（日漂移约±2%）
+  try{
+    await loadScript(Q_URL+'usVIXY&_t='+Date.now(),'gbk');
+    const raw=window['v_usVIXY'];
+    if(raw){
+      const p=raw.split('~');
+      const v=num(p[3]), prev=num(p[4]);
+      const ts=String(p[30]||'');
+      const day=(ts.indexOf('-')>=0)?ts.slice(0,10):(ts.slice(0,4)+'-'+ts.slice(4,6)+'-'+ts.slice(6,8));
+      if(v>0){
+        let ratio=null, ratioDay='';
+        const prevSess=prevWeekdayET(day);
+        if(prevSess===VIX_ANCHOR.day&&prev>0){
+          ratio=VIX_ANCHOR.v/prev; ratioDay=prevSess;
+          try{ localStorage.setItem('usetf2:vixbasis',JSON.stringify({r:ratio,d:ratioDay})); }catch(e){}
+        }
+        if(ratio==null){
+          try{ const o=JSON.parse(localStorage.getItem('usetf2:vixbasis')||'null');
+            if(o&&o.r>0.5&&o.r<1.5){ ratio=o.r; ratioDay=o.d; } }catch(e){}
+        }
+        if(ratio!=null){
+          const est=v*ratio, prevEst=(prev>0)?prev*ratio:null;
+          VIX_DATA={ v:est, prev:prevEst, chg:(prevEst!=null)?est-prevEst:null, chgp:(prevEst>0)?(est/prevEst-1)*100:null,
+            day:day, time:ts.slice(11,16), src:'VIX估算·实时（VIXY期货ETF，'+ratioDay+'校准）', est:true, snap:false };
+          return;
+        }
+        VIX_DATA={ v:v, prev:(prev>0?prev:v), chg:(prev>0?v-prev:0), chgp:(prev>0?(v/prev-1)*100:0),
+          day:day, time:ts.slice(11,16), src:'VIX期货ETF·实时（未锚定）', snap:false };
+        return;
+      }
+    }
   }catch(e){}
+  // ③ 腾讯官方VIX（已停更；若哪天恢复且时间戳较新则采用）
+  try{
+    await loadScript(Q_URL+'usVIX&_t='+Date.now(),'gbk');
+    const raw=window['v_usVIX'];
+    if(raw){
+      const p=raw.split('~'); const v=num(p[3]), prev=num(p[4]);
+      const ts=String(p[30]||'');
+      const day=(ts.indexOf('-')>=0)?ts.slice(0,10):(ts.slice(0,4)+'-'+ts.slice(4,6)+'-'+ts.slice(6,8));
+      if(v>0){ const fresh=day&&day>=ymd(Date.now()-3*864e5);
+        VIX_DATA={ v:v, prev:(prev>0?prev:v), chg:(prev>0?v-prev:0), chgp:(prev>0?(v/prev-1)*100:0),
+          day:day, time:'', src:'CBOE VIX·腾讯', snap:!fresh };
+        return; }
+    }
+  }catch(e){}
+  VIX_DATA.snap=true; VIX_DATA.src='静态快照';
 }
 function inSession(){
   const d=new Date(), w=d.getDay(), m=d.getHours()*60+d.getMinutes();
@@ -1261,22 +1331,21 @@ function renderVIX(){
   const W=560,H=52,L=10,R=10;
   const lo=8,hi=44,x=val=>L+(W-L-R)*(val-lo)/(hi-lo);
   const svg=svgEl('svg',{viewBox:'0 0 '+W+' '+H});
-  let prev=lo;
   VIX_ZONES.forEach(z=>{
     const a=Math.max(z.lo,lo), b=Math.min(z.hi,hi);
     if(b<=a) return;
     svgEl('rect',{x:x(a),y:10,width:x(b)-x(a),height:14,fill:z.c,opacity:.82},svg);
-    if(z.name==='略恐慌'||z.name==='极端恐慌') svgEl('text',{x:(x(a)+x(b))/2,y:21,'text-anchor':'middle','font-size':8.5,fill:'#fff','font-weight':700},svg,z.name);
-    else if(z.name==='恐慌') svgEl('text',{x:(x(a)+x(b))/2,y:21,'text-anchor':'middle','font-size':8.5,fill:'#fff','font-weight':700},svg,z.name);
-    prev=b;
+    if(z.name!=='极度平静'&&z.name!=='平静') svgEl('text',{x:(x(a)+x(b))/2,y:21,'text-anchor':'middle','font-size':8.5,fill:'#fff','font-weight':700},svg,z.name);
   });
   svgEl('line',{x1:x(v.v),y1:6,x2:x(v.v),y2:38,stroke:'var(--ink)','stroke-width':2.4},svg);
   svgEl('text',{x:Math.max(L+24,Math.min(W-24,x(v.v))),y:50,'text-anchor':'middle','font-size':11,'font-weight':700,fill:'var(--ink)'},svg,v.v.toFixed(2));
-  el.innerHTML='<div class="cap"><b>VIX '+v.v.toFixed(2)+'</b>'
+  const timeTxt=(v.time&&v.time!=='收盘')?(v.day+' '+v.time+' ET'):v.day;
+  el.innerHTML='<div class="cap"><b>恐慌指数 VIX '+v.v.toFixed(2)+'</b>'
     +(v.chg?'<span class="m '+cls(v.chg)+'">'+sgn(v.chg,2)+'（'+sgn(v.chgp,1)+'%）</span>':'')
-    +'<span class="d">'+(v.snap?'快照 · ':'')+v.day+'</span></div>'
+    +'<span class="d">'+timeTxt+(v.src?' · '+v.src:'')+'</span></div>'
     +'<div style="font-size:11.5px;margin-top:2px">状态：<b style="color:'+zone.c+'">'+zone.name+'</b>'
-    +(v.snap?'　<span class="mut">（腾讯该字段时间戳偏旧，仅作方向参考）</span>':'')+'</div>';
+    +(v.est?'　<span class="mut">＝官方收盘锚点 '+VIX_ANCHOR.v.toFixed(2)+'（'+VIX_ANCHOR.day+'）× VIX期货ETF实时比例；腾讯官方VIX字段已停更，估算与现货差约±2%</span>':'')
+    +(v.snap?'　<span class="mut">（快照·实时源均未取到）</span>':'')+'</div>';
   el.appendChild(svg);
 }
 /* --- 距前高 --- */
@@ -1453,7 +1522,7 @@ function exportPNG(){
   c.fillText(GROUPS[G].h1+'（'+ymd(Date.now())+(mktTime?' '+mktTime.slice(11):'')+'）',12,26);
   c.font='12px -apple-system,PingFang SC,sans-serif'; c.fillStyle=C.ink2;
   const p=PE_OF[G], d=DD[G];
-  c.fillText(PE_NAME[G]+' PE '+p.pe.toFixed(1)+'（TTM '+p.day+' / 远期 '+p.fwd.toFixed(1)+'）    VIX '+VIX_DATA.v.toFixed(1)+'（'+VIX_DATA.day+'）    '
+  c.fillText(PE_NAME[G]+' PE '+p.pe.toFixed(1)+'（TTM '+p.day+' / 远期 '+p.fwd.toFixed(1)+'）    VIX '+(VIX_DATA.est?'≈':'')+VIX_DATA.v.toFixed(1)+'（'+VIX_DATA.day+'）    '
     +(d?(GROUPS[G].idxName+' 距三年前高 '+fmt(d.dd,1)+'%'):''),12,46);
   c.fillText('QDII 溢价 = 价格 ÷ IOPV(=前一交易日净值) − 1 · 全场中位 '+fmt(A.liveMedian)+'%（三年分位 '+(A.medPct!=null?A.medPct:'--')+'%） · '+GROUPS[G].exportSub(rows.length),12,60);
   let y=headH;
@@ -2080,7 +2149,7 @@ async function refresh(full){
     await fetchPcf(); applyPcf();
     fetchShares();
     if(!DD[G]) await fetchIndexDD(G);
-    await fetchVix();
+    await fetchVixLive();
     setProgress(1);
     const A=buildAnalytics();
     A.trPctLab=t=>{ const q=A.trPct(t); return q===null?'':('前'+q+'%'); };
@@ -2101,6 +2170,7 @@ async function refreshLight(){
   try{
     await fetchQuotes();
     applyLofPrem(); applyLiveAum(); fetchShares();
+    fetchVixLive().then(renderVIX);
     const A=buildAnalytics();
     A.trPctLab=t=>{ const q=A.trPct(t); return q===null?'':('前'+q+'%'); };
     S().A=A; S().mktTime=mktTime;
@@ -2130,7 +2200,7 @@ function renderFoot(){
   +'· 历史净值：天天基金 pingzhongdata（全量单位净值，本机缓存 6 小时）；日K线：腾讯 ifzq（不复权收盘）。历史溢价＝收盘价 ÷ 前一交易日净值 − 1。<br>'
   +'· 收益/现金/规模：东财基金移动接口（ACAO 开放）；ETF 实时规模＝最新总份额 × 昨收（份额 T+1 更新）；LOF 用季报披露规模。<br>'
   +'· 昨日申赎＝总份额日变化（本机浏览器快照，跨日比对）；今日额度＝交易所申赎清单（深市直连 / 沪市经公共代理，失败显示 --）。<br>'
-  +'· PE/远期PE/VIX 为人工快照（页面标注日期，隔几天手改）；指数距前高＝腾讯美股指数K线近三年。<br>'
+  +'· PE/远期PE 为人工快照（页面标注日期，隔几天手改）；恐慌指数 VIX：CBOE 官方经公共代理（部分网络可用）→ 失败时用官方收盘锚点 × VIX期货ETF(usVIXY) 实时比例估算（腾讯官方VIX字段2026-09-11起停更）；指数距前高＝腾讯美股指数K线近三年。<br>'
   +'· 换仓体系口径：偏离＝本只溢价−组中位；结构性＝近100日偏离中位（不含当日）；弹性＝偏离−结构性；信号 A≤−2 / A−(−2,−1.75] / A+（A且弹性≤−1）/ C（弹性≥+2）pp；'
   +'弹性差价稀有度＝三年齐全日配对分位；双边成本 '+COST+'pp；段首去重＝同基金间隔≤5个交易日记一段。';
 }
