@@ -1,0 +1,13 @@
+{
+  "name": "etf-premium-radar-portable",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Standalone public ETF dashboard with same-origin Node market API",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}
