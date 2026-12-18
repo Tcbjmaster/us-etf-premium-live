@@ -1,6 +1,7 @@
 "use client";
 
 import { archiveMode, assetUrl, dataFetch } from "@/lib/data-client";
+import { DATA_UPDATED_EVENT } from "@/lib/update-status";
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { VolatilitySeries } from '@/lib/volatility-data';
@@ -142,7 +143,9 @@ export default function ValuationWorkspace({ series, autoRefresh = true }: { ser
     const checkVisible = () => { if (autoRefresh && !document.hidden && Date.now() - lastCheck >= 15 * 60000) void refresh(); };
     const interval = autoRefresh ? setInterval(checkVisible, 15 * 60000) : undefined;
     document.addEventListener('visibilitychange', checkVisible);
-    return () => { controller.abort(); clearInterval(interval); document.removeEventListener('visibilitychange', checkVisible); };
+    const onPublished = () => { if (autoRefresh && !document.hidden) void refresh(); };
+    if (archiveMode) window.addEventListener(DATA_UPDATED_EVENT, onPublished);
+    return () => { controller.abort(); clearInterval(interval); document.removeEventListener('visibilitychange', checkVisible); window.removeEventListener(DATA_UPDATED_EVENT, onPublished); };
   }, [symbol, autoRefresh, revision]);
 
   useEffect(() => {
@@ -215,12 +218,12 @@ export default function ValuationWorkspace({ series, autoRefresh = true }: { ser
       <span>{lastClose?.date} · 已归档收盘</span>}
   </div>;
   return <section className={styles.panel} id="index-valuations" aria-label="美股指数估值">
-    <header className={styles.heading}><div><h3>指数估值与历史百分位</h3><p>{archiveMode ? "查看已发布的日度市盈率归档，并按月回看长期估值百分位。" : "查看最新市盈率和每日走势，或按月回看长期估值百分位。"}</p></div>
-      <button type="button" className={styles.refresh} onClick={() => setRevision(value => value + 1)} disabled={loading}>{loading ? '正在读取估值' : archiveMode ? '重新读取归档' : '更新估值'}</button>
+    <header className={styles.heading}><div><h3>指数估值与历史百分位</h3><p>{archiveMode ? "查看后台每日检查后发布的市盈率观测，并按月回看长期估值百分位。" : "查看最新市盈率和每日走势，或按月回看长期估值百分位。"}</p></div>
+      <button type="button" className={styles.refresh} onClick={() => setRevision(value => value + 1)} disabled={loading}>{loading ? '正在读取估值' : archiveMode ? '检查最新数据' : '更新估值'}</button>
     </header>
     <div className={styles.marketTabs} role="group" aria-label="选择估值指数">{(Object.keys(indices) as ValuationSymbol[]).map(key => <button key={key} type="button" aria-pressed={key === symbol} onClick={() => setSymbol(key)}>{indices[key].name}估值</button>)}</div>
     <div className={styles.viewTabs} role="group" aria-label="选择估值数据频率">
-      <button type="button" aria-pressed={view === 'daily'} onClick={() => { setView('daily'); setReplayMonth(''); }}>{archiveMode ? '日度归档' : '每日最新'}</button>
+      <button type="button" aria-pressed={view === 'daily'} onClick={() => { setView('daily'); setReplayMonth(''); }}>{archiveMode ? '每日观测' : '每日最新'}</button>
       <button type="button" aria-pressed={view === 'monthly'} onClick={() => setView('monthly')}>月度历史</button>
     </div>
     {view === 'daily' && <>
@@ -269,7 +272,7 @@ export default function ValuationWorkspace({ series, autoRefresh = true }: { ser
     {record && <details className={styles.details} id="valuation-methods"><summary>估值口径、来源与样本覆盖</summary>
       <p>每日最新按来源披露日期绘图。月度历史中每月最多计入一次，避免近期密集的日线在长期分位中占过高权重。纳指滚动市盈率可使用来源周观测的月均值，具体计算见各序列口径。中位数和百分位取自观察月份之前的样本。相同倍数取中间排名。若没有同值，第90百分位表示约10%的历史样本市盈率更高。</p>
       <p>每个窗口列出实际起止月和样本数。连续月度样本至少12个月，季度样本至少4期，且实际覆盖区间内至少有75%的应有观测。零散披露仅展示数据点。历史回看可受到数据源事后修订影响。</p>
-      <p>月度历史按月对齐。每月可能对应不同的指数交易日与盈利数据发布日期。悬浮读数列出各自日期。{archiveMode ? "当前使用已发布归档，重新读取不会采集新的估值。历史终端远期曲线按来源许可仅在浏览器按需加载，无法加载时展示归档图及统计。" : "页面开启自动更新时，每15分钟检查估值来源，服务端缓存最长1小时。"}</p>
+      <p>月度历史按月对齐。每月可能对应不同的指数交易日与盈利数据发布日期。悬浮读数列出各自日期。{archiveMode ? "后台每日检查估值来源，发布后页面自动读取；PE 是否产生新值以来源日期为准，不是每分钟变化的报价。历史终端远期曲线按来源许可仅在浏览器按需加载，无法加载时展示归档图及统计。" : "页面开启自动更新时，每15分钟检查估值来源，服务端缓存最长1小时。"}</p>
       <div className={styles.sources}>{record.dailyTrailing && <SourceDetails key={symbol + '-daily-ttm'} label="日度滚动市盈率口径" track={record.dailyTrailing} cutoff={cutoff} replay={!!replayMonth} />}<SourceDetails key={`${symbol}-trailing`} label="长期滚动市盈率口径" track={record.trailing} cutoff={cutoff} replay={!!replayMonth} /><SourceDetails key={`${symbol}-forward`} label="远期日度估算口径" track={record.forward} cutoff={cutoff} replay={!!replayMonth} />{terminal && <SourceDetails key={`${symbol}-terminal`} label="历史终端一致预期口径" track={terminal} cutoff={cutoff} replay={!!replayMonth} />}</div>
     </details>}
     <div className={styles.status} aria-live="polite">{errors[symbol] && <p>{archiveMode ? "估值归档读取暂未成功，当前展示已有观测及其原始日期。" : "在线估值来源暂不可用，当前展示已有观测及其原始日期。"}</p>}{readableWarnings.map(note => <p key={note}>{note}</p>)}{record && <small>本批数据获取于 {beijingTime(record.fetchedAt)} 北京时间</small>}</div>

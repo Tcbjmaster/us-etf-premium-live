@@ -1,6 +1,7 @@
 "use client";
 
-import { dataFetch } from "@/lib/data-client";
+import { archiveMode, dataFetch } from "@/lib/data-client";
+import { DATA_UPDATED_EVENT } from "@/lib/update-status";
 
 import { useEffect, useState } from 'react';
 import type { ValuationWindow, ValuationYears } from '@/lib/valuation-analytics';
@@ -56,7 +57,9 @@ export default function ValuationHistorySummary({ symbol, showTrailing, showForw
     };
     void refresh();
     const timer = autoRefresh ? setInterval(() => { if (!document.hidden) void refresh(); }, 15 * 60_000) : undefined;
-    return () => { controller.abort(); clearInterval(timer); };
+    const onPublished = () => { if (autoRefresh && !document.hidden) void refresh(); };
+    if (archiveMode) window.addEventListener(DATA_UPDATED_EVENT, onPublished);
+    return () => { controller.abort(); clearInterval(timer); window.removeEventListener(DATA_UPDATED_EVENT, onPublished); };
   }, [symbol, showForward, showTrailing, autoRefresh, revision]);
   if (!showForward && !showTrailing) return null;
   const record = records[symbol];

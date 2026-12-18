@@ -8,8 +8,9 @@
   },
   "scripts": {
     "build": "node deployment/build-portable.mjs",
-    "test": "node --experimental-strip-types --test tests/*.test.ts deployment/server.test.mjs",
-    "build:pages": "node deployment/build-pages.mjs"
+    "test": "node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs deployment/server.test.mjs",
+    "build:pages": "node deployment/build-pages.mjs",
+    "collect:pages": "node scripts/collect-pages-data.mjs --mode=auto"
   },
   "dependencies": {
     "react": "19.2.6",

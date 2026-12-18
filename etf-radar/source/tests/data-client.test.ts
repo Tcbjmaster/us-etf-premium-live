@@ -12,7 +12,9 @@ test('nested Pages paths keep all data local and preserve the actual source time
     fetchImpl: (async input => { requested.push(String(input)); return Response.json(payload); }) as typeof fetch });
   const response = await client('/api/volatility?view=quotes');
   const result = await response.json();
-  assert.equal(requested[0], 'https://example.github.io/us-etf-premium-live/etf-radar/data/volatility.json');
+  const requestedUrl = new URL(requested[0]);
+  assert.equal(requestedUrl.origin + requestedUrl.pathname, 'https://example.github.io/us-etf-premium-live/etf-radar/data/volatility.json');
+  assert.match(requestedUrl.searchParams.get('_v') ?? '', /^\d+$/, 'published files must avoid a stale CDN cache key');
   assert.deepEqual(result.quotes, [payload.series[0].quote]);
   assert.equal(result.fetchedAt, sourceTime);
   assert.equal(result.snapshot, true);
@@ -36,4 +38,19 @@ test('dynamic mode retains real API queries; archive windows are cut per fund an
   assert.deepEqual(result.coverage.A, { start: '2026-12-01', end: '2026-12-01', count: 1 });
   const unavailable = createDataClient({ ...options, archive: true, fetchImpl: (async () => new Response('', { status: 404 })) as typeof fetch });
   assert.equal((await unavailable('/api/market')).status, 404);
+});
+
+test('quote-only updates keep quote collection time separate from historical collection time', async () => {
+  const historyTime = '2026-12-18T01:00:00Z';
+  const quoteTime = '2026-12-19T00:15:00Z';
+  const sourceTime = '2026-12-18T21:00:00Z';
+  const payload = { fetchedAt: historyTime, quoteFetchedAt: quoteTime, series: [{ symbol: 'VIX', quote: { symbol: 'VIX', value: 21, asOf: sourceTime } }] };
+  const client = createDataClient({ archive: true, baseUrl: './', documentBaseURI: 'https://example.github.io/project/etf-radar/',
+    fetchImpl: (async () => Response.json(payload)) as typeof fetch });
+  const quotes = await (await client('/api/volatility?view=quotes')).json();
+  const history = await (await client('/api/volatility')).json();
+  assert.equal(quotes.fetchedAt, quoteTime);
+  assert.equal(quotes.quotes[0].asOf, sourceTime);
+  assert.equal(history.fetchedAt, historyTime);
+  assert.equal(history.quoteFetchedAt, quoteTime);
 });

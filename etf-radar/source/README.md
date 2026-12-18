@@ -17,7 +17,7 @@
 
 腾讯财经公开报价；东方财富 / 腾讯财经不复权历史日线；天天基金转载的披露单位净值。以基金公司与交易所披露为准。接口无服务可用性保证。
 
-归档覆盖16只基金，各基金最多800个日线观测，较晚上市基金保留实际较短历史。各模块的真实日期和覆盖区间以归档文件和发布包的 release-info.json 为准。动态服务器版先显示归档再请求刷新；GitHub Pages 版只读取已经发布的归档。失败保留原日期并明确标记，模拟数据只在主动选择时展示。
+归档覆盖16只基金，各基金最多800个日线观测，较晚上市基金保留实际较短历史。各模块的真实日期和覆盖区间以数据文件的原始来源时间为准。动态服务器版先显示归档再请求刷新；GitHub Pages 版由 Actions 计划每15分钟采集报价，每日补采历史与估值并发布。页面读取已发布快照，调度及发布可能延迟；`data/update-status.json` 记录每项采集结果、来源日期和失败原因。失败保留原日期并明确标记，模拟数据只在主动选择时展示。
 
 - `GET /api/market`：16只价格、涨跌、IOPV、最近披露NAV、各自来源时间。服务端缓存60秒。
 - `GET /api/volatility`：四个指数的完整真实日线、独立报价与来源；`?view=quotes`仅返回报价。报价缓存60秒，历史缓存1小时。
@@ -59,11 +59,11 @@ elastic = relative - structural。
 
 ## 开发与验证
 
-Vinext/React19/TypeScript，Cloudflare Worker服务端，SVG交互图表。
+React19/TypeScript、Vite 构建，独立 Node 服务端与 GitHub Actions 采集器，SVG交互图表。
 
 ```sh
-npm run dev
 npm run build
+npm run build:pages
 node --test tests/*.test.ts deployment/server.test.mjs
 node node_modules/typescript/bin/tsc --noEmit
 ```

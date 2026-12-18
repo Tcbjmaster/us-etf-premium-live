@@ -1,0 +1,156 @@
+name: Refresh ETF data and publish Pages
+
+on:
+  schedule:
+    # Four runs per hour; GitHub may delay scheduled starts.
+    # Avoid the busiest minute at the beginning of each hour.
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/refresh-etf-data.yml'
+      - 'etf-radar/source/scripts/collect-pages-data.mjs'
+      - 'etf-radar/server/**'
+      - 'etf-radar/source/lib/market-data.ts'
+      - 'etf-radar/source/lib/volatility-data.ts'
+      - 'etf-radar/source/lib/valuation*.ts'
+      - 'etf-radar/release-info.json'
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: etf-data-refresh-and-pages
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out the current main branch
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Collect quotes and due daily datasets
+        id: collect
+        run: node etf-radar/source/scripts/collect-pages-data.mjs --mode=auto
+
+      - name: Refresh the download integrity manifest
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          import os
+          root = Path('etf-radar')
+          excluded = {'node_modules', '.git', '.openai', 'state', 'output', 'outputs', '__pycache__'}
+          entries = []
+          for directory, directories, names in os.walk(root, followlinks=False):
+              directories[:] = [name for name in directories if name not in excluded and not (Path(directory) / name).is_symlink()]
+              for name in names:
+                  path = Path(directory) / name
+                  if path.is_symlink() or not path.is_file() or name == 'SHA256SUMS':
+                      continue
+                  relative = path.relative_to(root).as_posix()
+                  if '\n' in relative or '\r' in relative:
+                      raise ValueError('Unsupported newline in manifest path')
+                  entries.append((relative, hashlib.sha256(path.read_bytes()).hexdigest()))
+          manifest = ''.join(f'{digest}  {relative}\n' for relative, digest in sorted(entries))
+          (root / 'SHA256SUMS').write_text(manifest, encoding='utf-8')
+          print(f'Updated integrity manifest for {len(entries)} files')
+          PY
+
+      - name: Commit refreshed datasets without overwriting other changes
+        id: commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- etf-radar/data etf-radar/public/data etf-radar/source/public/data etf-radar/SHA256SUMS
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Preserve concurrent human changes, and keep the manifest tied to the
+          # exact files that were collected. The next scheduled run retries.
+          git fetch --depth=1 origin main
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+            echo "::error::main changed during data collection; no files were pushed. The next scheduled run will retry."
+            exit 1
+          fi
+          git commit -m "data: refresh ETF dashboard observations"
+          git push origin HEAD:main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Request the branch-based Pages build and verify publication
+        # GITHUB_TOKEN commits do not start a Pages build by themselves.
+        # An explicit build request uses the existing main / Pages source.
+        if: steps.commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_COMMIT: ${{ steps.commit.outputs.sha }}
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFile } from 'node:fs/promises';
+          const repo = process.env.GITHUB_REPOSITORY;
+          const expectedCommit = process.env.EXPECTED_COMMIT;
+          if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo ?? '')) {
+            throw new Error('Invalid repository identifier');
+          }
+          if (!/^[0-9a-f]{40}$/.test(expectedCommit ?? '')) {
+            throw new Error('Missing expected publication commit');
+          }
+          const request = async (path, method = 'GET') => {
+            const response = await fetch(`https://api.github.com/repos/${repo}/${path}`, {
+              method,
+              headers: {
+                Accept: 'application/vnd.github+json',
+                Authorization: `Bearer ${process.env.GH_TOKEN}`,
+                'X-GitHub-Api-Version': '2022-11-28',
+                'User-Agent': 'etf-radar-data-refresh'
+              },
+              signal: AbortSignal.timeout(20_000),
+              redirect: 'error'
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) {
+              throw new Error(`Pages API ${method} ${path} failed: HTTP ${response.status}; ${result.message ?? 'no detail'}`);
+            }
+            return result;
+          };
+          const queued = await request('pages/builds', 'POST');
+          console.log(`Requested Pages build: ${queued.status ?? 'accepted'}; commit ${expectedCommit}`);
+          const deadline = Date.now() + 12 * 60_000;
+          while (Date.now() < deadline) {
+            const build = await request('pages/builds/latest');
+            console.log(`Pages build: ${build.status ?? 'unknown'}; commit ${build.commit ?? 'not assigned'}`);
+            if (build.commit === expectedCommit && build.status === 'built') {
+              const summary = `## ETF update published\n\n- Data commit: \`${expectedCommit}\`\n- Pages build: **built**\n- Original market observation dates are retained in each dataset.\n- Schedule: every 15 minutes; starts and source delivery may be delayed.\n`;
+              if (process.env.GITHUB_STEP_SUMMARY) {
+                await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);
+              }
+              process.exit(0);
+            }
+            if (build.commit === expectedCommit && build.status === 'errored') {
+              throw new Error(`Pages publication failed: ${build.error?.message ?? 'unknown build error'}`);
+            }
+            await new Promise(resolve => setTimeout(resolve, 10_000));
+          }
+          throw new Error('The data commit was saved, but Pages did not confirm its publication within 12 minutes.');
+          NODE
+

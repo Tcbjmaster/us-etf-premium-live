@@ -1,6 +1,6 @@
 {
-  "builtAt": "2026-12-08T15:47:53.386584+00:00",
-  "hostingStatus": "github_publication_prepared",
+  "builtAt": "2026-12-18T17:14:34.783791+00:00",
+  "hostingStatus": "scheduled_update_release_prepared",
   "runtime": "Node.js >=22.13.0; no npm install required to run",
   "data": {
     "market": {
@@ -270,8 +270,8 @@
   },
   "githubRepository": "Tcbjmaster/us-etf-premium-live",
   "githubDirectory": "etf-radar",
-  "pagesDataMode": "archive",
-  "pagesScheduledCollection": false,
+  "pagesDataMode": "scheduled-snapshot",
+  "pagesScheduledCollection": true,
   "pagesEntry": "index.html",
   "nodeEntry": "server.mjs",
   "refresh": {
@@ -279,5 +279,13 @@
     "updated": 2,
     "retained": 8,
     "note": "Unavailable sources retain original observations and source timestamps."
+  },
+  "collection": {
+    "workflow": ".github/workflows/refresh-etf-data.yml",
+    "plannedIntervalMinutes": 15,
+    "scheduleUTC": "7,22,37,52 * * * *",
+    "statusPath": "data/update-status.json",
+    "timingGuarantee": false,
+    "note": "This file describes the code release. For current collection results and original source observation dates, read data/update-status.json."
   }
 }

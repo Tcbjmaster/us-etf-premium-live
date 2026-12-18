@@ -1,6 +1,7 @@
 "use client";
 
 import { archiveMode, dataFetch } from "@/lib/data-client";
+import { DATA_UPDATED_EVENT } from "@/lib/update-status";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Activity, BarChart3, ChevronDown, CircleHelp, Download, ExternalLink, Info, RefreshCw, ShieldCheck, TrendingDown, TrendingUp } from "lucide-react";
@@ -99,7 +100,7 @@ export default function VolatilityWorkspace({ showValuation, onNavigate }: { sho
   const [quoteNotice, setQuoteNotice] = useState("");
   const [isArchive, setIsArchive] = useState(true);
   const [quoteFetchedAt, setQuoteFetchedAt] = useState<string>();
-  const [autoRefresh, setAutoRefresh] = useState(!archiveMode);
+  const [autoRefresh, setAutoRefresh] = useState(true);
   const [pairKey, setPairKey] = useState<PairKey>("spx");
   const [range, setRange] = useState<Range>("1y");
   const [mode, setMode] = useState<ComparisonMode>("level");
@@ -161,7 +162,9 @@ export default function VolatilityWorkspace({ showValuation, onNavigate }: { sho
     const historyTimer = setInterval(() => { if (!document.hidden) void loadFull(); }, 15 * 60000);
     const onVisible = () => { if (!document.hidden) { void loadQuotes(); if (Date.now() - lastFullAttempt.current >= 15 * 60000) void loadFull(); } };
     document.addEventListener("visibilitychange", onVisible);
-    return () => { clearInterval(timer); clearInterval(historyTimer); document.removeEventListener("visibilitychange", onVisible); };
+    const onPublished = () => { void loadQuotes(); void loadFull(); };
+    if (archiveMode) window.addEventListener(DATA_UPDATED_EVENT, onPublished);
+    return () => { clearInterval(timer); clearInterval(historyTimer); document.removeEventListener("visibilitychange", onVisible); window.removeEventListener(DATA_UPDATED_EVENT, onPublished); };
   }, [autoRefresh, loadQuotes, loadFull]);
   useEffect(() => { if (!exportNotice) return; const timer = setTimeout(() => setExportNotice(""), 6000); return () => clearTimeout(timer); }, [exportNotice]);
 
@@ -215,13 +218,13 @@ export default function VolatilityWorkspace({ showValuation, onNavigate }: { sho
   if (showValuation) return <>{navigation}<ValuationWorkspace series={data?.series ?? []} autoRefresh={autoRefresh} /></>;
   return <div className={styles.root}>
     {navigation}
-    <div className={styles.header}><div><div className={styles.eyebrow}>VOLATILITY & MARKET HISTORY</div><h2>恐慌与行情，放在一起看。</h2><p>VIX × 标普 500 · VXN × 纳斯达克 100 · 长期历史与规则回测</p></div><div className={styles.actions}><button className={styles.button} onClick={exportHistory} disabled={!completePair.points.length}><Download size={16} />导出历史</button><button className={styles.primaryButton} onClick={() => { void loadFull(); void loadQuotes(); }} disabled={loading || quoteLoading}><RefreshCw size={16} className={loading || quoteLoading ? styles.spin : ""} />{loading || quoteLoading ? "正在读取" : archiveMode ? "重新读取归档" : "刷新数据"}</button></div></div>
+    <div className={styles.header}><div><div className={styles.eyebrow}>VOLATILITY & MARKET HISTORY</div><h2>恐慌与行情，放在一起看。</h2><p>VIX × 标普 500 · VXN × 纳斯达克 100 · 长期历史与规则回测</p></div><div className={styles.actions}><button className={styles.button} onClick={exportHistory} disabled={!completePair.points.length}><Download size={16} />导出历史</button><button className={styles.primaryButton} onClick={() => { void loadFull(); void loadQuotes(); }} disabled={loading || quoteLoading}><RefreshCw size={16} className={loading || quoteLoading ? styles.spin : ""} />{loading || quoteLoading ? "正在读取" : archiveMode ? "检查最新数据" : "刷新数据"}</button></div></div>
     <div className={styles.quoteGrid}>{SYMBOL_ORDER.map(symbol => <QuoteCard key={symbol} symbol={symbol} series={seriesMap.get(symbol)} />)}</div>
-    <div className={styles.liveMeta}><span className={styles.tag}>{archiveMode ? "已发布的指数归档" : isArchive ? "真实归档 + 独立报价" : "公开指数数据"}</span><span>历史获取 {timestamp(data?.fetchedAt)}</span>{quoteFetchedAt && <span>{archiveMode ? "报价归档获取" : "报价请求"} {timestamp(quoteFetchedAt)}</span>}<label><input type="checkbox" checked={autoRefresh} onChange={e => setAutoRefresh(e.currentTarget.checked)} />{archiveMode ? "页面可见时每 60 秒检查已发布归档" : "页面可见时每 60 秒更新报价"}</label></div>
+    <div className={styles.liveMeta}><span className={styles.tag}>{archiveMode ? "指数定时快照" : isArchive ? "真实归档 + 独立报价" : "公开指数数据"}</span><span>历史获取 {timestamp(data?.fetchedAt)}</span>{quoteFetchedAt && <span>{archiveMode ? "报价快照获取" : "报价请求"} {timestamp(quoteFetchedAt)}</span>}<label><input type="checkbox" checked={autoRefresh} onChange={e => setAutoRefresh(e.currentTarget.checked)} />{archiveMode ? "页面可见时每 60 秒检查已发布数据" : "页面可见时每 60 秒更新报价"}</label></div>
     {notice && <div role="status" className={styles.notice}><Info size={16} /><span>{notice}</span></div>}
     {quoteNotice && <div role="status" className={styles.notice}><Info size={16} /><span>{quoteNotice}</span></div>}
     {exportNotice && <div role="status" className={`${styles.notice} ${styles.neutralNotice}`}><Download size={16} /><span>{exportNotice}</span></div>}
-    <div className={`${styles.notice} ${styles.neutralNotice}`}><Info size={16} /><span>{archiveMode ? "顶部卡片、日线和回测使用已发布的真实归档，分别保留来源日期。重新读取只检查站点文件，不会采集盘中行情；历史统计以图表实际截止日为准。" : "顶部报价与已完成日线分开显示。页面可见时，报价每 60 秒更新，历史每 15 分钟检查一次；服务器历史缓存最长 1 小时，上游日线按收盘更新。自动刷新不等于交易所逐笔实时行情，盘中报价不会写入历史回测。"}</span></div>
+    <div className={`${styles.notice} ${styles.neutralNotice}`}><Info size={16} /><span>{archiveMode ? "顶部卡片读取后台定时采集后发布的报价快照；日线与历史回测按收盘更新，分别保留来源日期。页面每 60 秒检查新发布数据，后台采集状态见页面顶部；历史统计以图表实际截止日为准。" : "顶部报价与已完成日线分开显示。页面可见时，报价每 60 秒更新，历史每 15 分钟检查一次；服务器历史缓存最长 1 小时，上游日线按收盘更新。自动刷新不等于交易所逐笔实时行情，盘中报价不会写入历史回测。"}</span></div>
     <div className={styles.pairTabs} role="tablist" aria-label="恐慌指数与股票指数配对">{(Object.keys(PAIRS) as PairKey[]).map(key => <button key={key} role="tab" aria-selected={pairKey === key} className={pairKey === key ? styles.selectedPair : ""} onClick={() => changePair(key)}><span className={styles.pairIcon}>{key === "spx" ? "S" : "N"}</span><span><strong>{PAIRS[key].label}</strong><small>{PAIRS[key].subtitle}</small></span></button>)}</div>
     <div id="volatility-comparison"><Panel title={`${pair.equityName} 与 ${pair.fearName} 趋势对照`} subtitle="先观察价格与恐慌水平如何一起变化，再检验信号是否有历史解释力。">
       <div className={styles.toolbar}><div className={styles.segmented} aria-label="对照图显示方式">{([{ key: "level", label: "原始点位 · 双轴" }, { key: "normalized", label: "共同基期 100" }, { key: "drawdown", label: "指数回撤与恐慌" }] as { key: ComparisonMode; label: string }[]).map(item => <button key={item.key} aria-pressed={mode === item.key} className={mode === item.key ? styles.selected : ""} onClick={() => setMode(item.key)}>{item.label}</button>)}</div><div className={styles.segmented} aria-label="对照图历史范围">{RANGES.map(item => <button key={item.key} aria-pressed={range === item.key} className={range === item.key ? styles.selected : ""} onClick={() => { setRange(item.key); setFocusDate(undefined); }}>{item.label}</button>)}</div></div>

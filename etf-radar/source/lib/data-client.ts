@@ -2,7 +2,7 @@
 /** Browser data access shared by the server-backed and GitHub Pages builds. */
 
 export const archiveMode = import.meta.env?.VITE_DATA_MODE === 'archive';
-export const archiveNotice = 'GitHub Pages 归档模式：曲线和计算使用已发布的数据，刷新只重新读取归档。行情、净值和市盈率以各自的来源日期为准，不代表盘中实时数据。';
+export const archiveNotice = 'GitHub Pages 定时快照：后台采集后自动发布，页面检查新发布的数据。行情、净值与市盈率分别保留来源日期；定时采集和自动刷新不等于秒级实时行情。';
 
 /** Leading slashes refer to this app, including when it lives in nested Pages paths. */
 export function resolveAssetUrl(path: string, baseUrl: string, documentBaseURI: string) {
@@ -74,7 +74,7 @@ export function createDataClient(options: ClientOptions) {
       file = '/data/volatility.json';
       if (view === 'quotes') select = payload => ({
         quotes: (payload.series ?? []).flatMap((series: JsonRecord) => series.quote ? [series.quote] : []),
-        fetchedAt: payload.fetchedAt, errors: payload.errors,
+        fetchedAt: payload.quoteFetchedAt ?? payload.fetchedAt, errors: payload.errors,
       });
     } else if (target.pathname === '/api/valuation' || target.pathname === '/api/valuation-summary') {
       const symbol = target.searchParams.get('symbol') ?? 'SPX';
@@ -83,7 +83,9 @@ export function createDataClient(options: ClientOptions) {
       else { file = '/data/valuation-summary.json'; select = payload => payload[symbol]; }
     }
     if (!file || !file.endsWith('.json')) return jsonResponse({ error: '静态归档不提供此数据接口。' }, 404);
-    const response = await fetchImpl(local(file), { ...init, cache: 'no-store' });
+    const fileUrl = new URL(local(file));
+    fileUrl.searchParams.set('_v', String(Math.floor(Date.now() / 60_000)));
+    const response = await fetchImpl(fileUrl.href, { ...init, cache: 'no-store' });
     if (!response.ok) return response;
     const payload = select(await response.json());
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return jsonResponse({ error: '归档数据格式无效。' }, 502);

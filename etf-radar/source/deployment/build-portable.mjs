@@ -53,7 +53,7 @@ await writeFile(join(output, 'package.json'), JSON.stringify({
 // Include a rebuildable, deliberately limited source export. Never copy .git,
 // platform bindings, environment files, credentials, or dependency caches.
 const sourceOutput = join(output, 'source');
-for (const filename of ['app/page.tsx', 'app/globals.css', 'components/premium-chart.tsx', 'components/chart.module.css', 'components/decision-workspace.tsx', 'components/decision.module.css', 'components/decision-charts.tsx', 'lib/decision-analytics.ts', 'lib/analytics.ts', 'lib/market-data.ts', 'lib/data-client.ts', 'tests/data-client.test.ts', 'postcss.config.mjs', 'tests/analytics.test.ts', 'tests/decision-analytics.test.ts', 'tests/decision-data.test.ts', 'docs/decision-parity.md', 'docs/volatility-methodology.md', 'scripts/refresh-market-archives.mjs', 'scripts/refresh-volatility-archive.mjs', 'components/volatility-workspace.tsx', 'components/volatility-charts.tsx', 'components/volatility.module.css', 'components/volatility-overlay.tsx', 'components/volatility-overlay.module.css', 'lib/volatility-data.ts', 'lib/volatility-analytics.ts', 'tests/volatility-data.test.ts', 'tests/volatility-analytics.test.ts', 'README.md']) {
+for (const filename of ['app/page.tsx', 'app/globals.css', 'components/premium-chart.tsx', 'components/chart.module.css', 'components/decision-workspace.tsx', 'components/decision.module.css', 'components/decision-charts.tsx', 'lib/decision-analytics.ts', 'lib/analytics.ts', 'lib/market-data.ts', 'lib/data-client.ts', 'lib/update-status.ts', 'components/update-status.tsx', 'components/update-status.module.css', 'tests/update-status.test.ts', 'scripts/collect-pages-data.mjs', 'tests/collect-pages-data.test.mjs', 'tests/data-client.test.ts', 'postcss.config.mjs', 'tests/analytics.test.ts', 'tests/decision-analytics.test.ts', 'tests/decision-data.test.ts', 'docs/decision-parity.md', 'docs/volatility-methodology.md', 'scripts/refresh-market-archives.mjs', 'scripts/refresh-volatility-archive.mjs', 'components/volatility-workspace.tsx', 'components/volatility-charts.tsx', 'components/volatility.module.css', 'components/volatility-overlay.tsx', 'components/volatility-overlay.module.css', 'lib/volatility-data.ts', 'lib/volatility-analytics.ts', 'tests/volatility-data.test.ts', 'tests/volatility-analytics.test.ts', 'README.md']) {
   await mkdir(dirname(join(sourceOutput, filename)), { recursive: true });
   await cp(join(project, filename), join(sourceOutput, filename));
 }
@@ -74,7 +74,7 @@ for (const name of ['vite', '@vitejs/plugin-react', '@tailwindcss/postcss', 'tai
 await writeFile(join(sourceOutput, 'package.json'), JSON.stringify({
   name: 'etf-premium-radar-source', version: '1.0.0', private: true, type: 'module',
   engines: { node: '>=22.13.0' },
-  scripts: { build: 'node deployment/build-portable.mjs', 'build:pages': 'node deployment/build-pages.mjs', test: 'node --experimental-strip-types --test tests/*.test.ts deployment/server.test.mjs' },
+  scripts: { build: 'node deployment/build-portable.mjs', 'build:pages': 'node deployment/build-pages.mjs', test: 'node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs deployment/server.test.mjs', 'collect:pages': 'node scripts/collect-pages-data.mjs --mode=auto' },
   dependencies, devDependencies,
 }, null, 2) + '\n');
 await writeFile(join(sourceOutput, 'tsconfig.json'), JSON.stringify({
